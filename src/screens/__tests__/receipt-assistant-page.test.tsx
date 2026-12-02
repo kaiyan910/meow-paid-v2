@@ -114,7 +114,7 @@ it("uploads the cropped receipt and replaces the waiting text in the same reply 
   render(<ReceiptAssistantPage />);
 
   await user.upload(
-    screen.getByLabelText("Choose receipt photo"),
+    screen.getByLabelText("Choose receipt photo or PDF"),
     new File(["original"], "receipt.png", { type: "image/png" }),
   );
   expect(
@@ -180,7 +180,7 @@ it("keeps the old draft through a cancelled or failed replacement and retries th
     })
     .mockResolvedValueOnce(recognized("2026-11-25"));
   render(<ReceiptAssistantPage />);
-  const picker = screen.getByLabelText("Choose receipt photo");
+  const picker = screen.getByLabelText("Choose receipt photo or PDF");
   await user.upload(
     picker,
     new File(["original"], "original.png", { type: "image/png" }),
@@ -219,4 +219,28 @@ it("keeps the old draft through a cancelled or failed replacement and retries th
   expect(failed.image).toBe(retried.image);
   expect(failed.history).toEqual([]);
   expect(retried.history).toEqual([]);
+});
+
+it("reads a PDF without opening the photo cropper", async () => {
+  const user = userEvent.setup();
+  recognize.mockResolvedValue(recognized("2026-12-02"));
+  render(<ReceiptAssistantPage />);
+  await user.upload(
+    screen.getByLabelText("Choose receipt photo or PDF"),
+    new File(["%PDF-1.4\n%%EOF"], "breakfast.pdf", { type: "application/pdf" }),
+  );
+  expect(await screen.findByText("Draft for 2026-12-02")).toBeVisible();
+  expect(recognize.mock.calls[0][0].pdf).toBe(btoa("%PDF-1.4\n%%EOF"));
+  expect(createImageBitmap).not.toHaveBeenCalled();
+});
+
+it("opens a review draft from a purchase described in chat", async () => {
+  const user = userEvent.setup();
+  recognize.mockResolvedValue(recognized("2026-12-02"));
+  render(<ReceiptAssistantPage />);
+  const purchase = "kenny 今日喺百佳買咗 $10 早餐";
+  await user.type(screen.getByRole("textbox"), purchase);
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("Draft for 2026-12-02")).toBeVisible();
+  expect(recognize.mock.calls[0][0].message.text).toBe(purchase);
 });

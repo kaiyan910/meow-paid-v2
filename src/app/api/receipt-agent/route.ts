@@ -8,7 +8,7 @@ import { readBoundedJson } from "@/lib/server/request-json";
 import { idSchema } from "@/schemas/api.schema";
 import {
   receiptAgentStateSchema,
-  receiptImageMaxBytes,
+  receiptPdfMaxBytes,
 } from "@/schemas/receipt.schema";
 import { type AGUIEvent, EventType, PROTOCOL_VERSION } from "@ag-ui/core";
 import { EventEncoder } from "@ag-ui/encoder";
@@ -23,7 +23,7 @@ const inputSchema = z.object({
   state: receiptAgentStateSchema,
   messages: receiptRunMessagesSchema,
 });
-const maxRequestBytes = Math.ceil(receiptImageMaxBytes / 3) * 4 + 128 * 1024;
+const maxRequestBytes = Math.ceil(receiptPdfMaxBytes / 3) * 4 + 128 * 1024;
 
 /** Runs the authenticated receipt agent and returns its AG-UI event stream. */
 export function POST(request: NextRequest) {
@@ -82,6 +82,8 @@ export function POST(request: NextRequest) {
             type: EventType.STATE_SNAPSHOT,
             snapshot: {
               draft: result.draft,
+              payeeMatch: result.payeeMatch,
+              newPurchase: result.newPurchase,
               locale: state.locale,
               viewerId: userId,
             },

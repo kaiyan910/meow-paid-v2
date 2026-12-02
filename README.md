@@ -57,9 +57,9 @@ The browser calls MeowPaid's own API. The Next.js server sends the secret in `ap
 
 Set `OPENROUTER_API_KEY` and `OPENROUTER_RECEIPT_MODEL` on the Next.js server. Use an OpenRouter model that supports image input and tool calling through a provider that supports zero data retention. The OpenRouter key is used only on the server.
 
-From Transactions, open the robot button beside Add and choose one receipt photo. Frame the receipt in the crop editor, then choose **Read receipt**. MeowPaid sends the cropped area to OpenRouter after fitting it within 1000 × 1000 pixels and keeps the original photo in the browser.
+From Transactions, open the robot button beside Add. Describe a purchase in chat, choose a receipt PDF up to 4 MB, or crop a receipt photo and choose **Read receipt**. Selecting a PDF sends the entire file to OpenRouter. For photos, MeowPaid sends the cropped area after fitting it within 1000 × 1000 pixels and keeps the original photo in the browser.
 
-The assistant reads the image and looks up shops and payment subtypes. Review the draft, use the chat or form to correct it, and confirm when the amounts reconcile. A proposed shop is created without a logo in the same operation as the transaction. MeowPaid discards the photo and conversation when you leave the page.
+The assistant prepares one purchase for review, looks up shops and payment subtypes, and interprets relative dates using Hong Kong time. A payer named in chat is preselected when exactly one visible profile matches. Review the draft, use the chat or form to correct it, and confirm when the amounts reconcile. A proposed shop is created without a logo in the same operation as the transaction. MeowPaid discards the attachment and conversation when you leave the page.
 
 ### Development
 

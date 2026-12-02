@@ -301,3 +301,147 @@ it.each([
     expect(fetch).not.toHaveBeenCalled();
   },
 );
+
+function pdfOfSize(size: number) {
+  const bytes = Buffer.alloc(size, " ");
+  bytes.write("%PDF-1.4\n");
+  bytes.write("%%EOF", size - 5);
+  return bytes.toString("base64");
+}
+
+it("forwards a 4 MB PDF to OpenRouter as an inline file and returns a review draft", async () => {
+  vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+  vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
+  const pdf = pdfOfSize(4 * 1024 * 1024);
+  let payload: unknown;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/receipt-agent")
+      return POST(
+        new NextRequest(`http://localhost${url}`, {
+          ...init,
+          signal: init.signal ?? undefined,
+        }),
+      );
+    payload = JSON.parse(String(init.body)).messages.at(-1).content;
+    return modelResponse(
+      JSON.stringify({ reply: "Review your receipt.", draft }),
+    );
+  });
+  const result = await runReceiptTurn({
+    threadId: crypto.randomUUID(),
+    history: [],
+    message: {
+      id: crypto.randomUUID(),
+      role: "user",
+      text: "Read this receipt",
+    },
+    pdf,
+    draft: null,
+    locale: "en",
+    abortController: new AbortController(),
+  });
+  expect(payload).toContainEqual({
+    type: "file",
+    file: {
+      filename: "receipt.pdf",
+      file_data: `data:application/pdf;base64,${pdf}`,
+    },
+  });
+  expect(result.state.draft?.paidTotal).toBe("12.35");
+});
+
+it.each([0, 1, 2])(
+  "resolves a named payer only for one visible match (%i matches)",
+  async (count) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
+    const query = {
+      select: () => query,
+      ilike: vi.fn(() => query),
+      limit: () => query,
+      abortSignal: async () => ({
+        data: Array.from({ length: count }, () => ({
+          user_id: payer,
+          display_name: "Kenny",
+        })),
+        error: null,
+      }),
+    };
+    mocks.from.mockReturnValue(query);
+    const purchase = "kenny 今日喺百佳買咗 $10 早餐";
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url === "/api/receipt-agent")
+        return POST(
+          new NextRequest(`http://localhost${url}`, {
+            ...init,
+            signal: init.signal ?? undefined,
+          }),
+        );
+      const messages = JSON.parse(String(init.body)).messages;
+      expect(messages[0].content).toMatch(
+        /Current Hong Kong date: \d{4}-\d{2}-\d{2}/,
+      );
+      expect(messages.at(-1).content).toBe(purchase);
+      return modelResponse(
+        JSON.stringify({
+          reply: "請核對草稿。",
+          draft: {
+            ...draft,
+            paidTotal: "10",
+            lines: [{ label: "早餐", amount: "10", subtypeId: null }],
+          },
+          payeeName: "kenny",
+          newPurchase: true,
+        }),
+      );
+    });
+    const result = await runReceiptTurn({
+      threadId: crypto.randomUUID(),
+      history: [],
+      message: { id: crypto.randomUUID(), role: "user", text: purchase },
+      draft: null,
+      locale: "zh",
+      abortController: new AbortController(),
+    });
+    expect(query.ilike).toHaveBeenCalledWith("display_name", "kenny");
+    expect(result.state.payeeMatch).toBe(count === 1 ? payer : null);
+    expect(result.state.draft?.lines[0].amount).toBe("10");
+  },
+);
+
+it.each([
+  ["a non-PDF document", Buffer.from("plain text").toString("base64")],
+  ["a PDF one byte over 4 MB", pdfOfSize(4 * 1024 * 1024 + 1)],
+])("rejects %s before calling the model", async (_description, data) => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const response = await POST(
+    new NextRequest("http://localhost/api/receipt-agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-meowpaid": "1" },
+      body: JSON.stringify({
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
+        state: { draft: null, locale: "en" },
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Read this receipt" },
+              {
+                type: "document",
+                source: {
+                  type: "data",
+                  mimeType: "application/pdf",
+                  value: data,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+  );
+  expect(response.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});

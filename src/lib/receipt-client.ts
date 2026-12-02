@@ -13,19 +13,21 @@ type ReceiptTurn = {
   history: ReceiptMessage[];
   message: ReceiptMessage;
   image?: ReceiptImage;
+  pdf?: string;
   draft: ReceiptDraft | null;
   locale: "en" | "zh";
   abortController: AbortController;
   onReply?: (reply: ReceiptMessage) => void;
 };
 
-/** Sends a single AG-UI turn, attaching the source image only for the upload. */
+/** Sends one AG-UI turn. Follow-up messages carry only text and draft state. */
 export async function runReceiptTurn(turn: ReceiptTurn) {
   const {
     threadId,
     history,
     message,
     image,
+    pdf,
     draft,
     locale,
     abortController,
@@ -34,18 +36,21 @@ export async function runReceiptTurn(turn: ReceiptTurn) {
   const messages: Message[] = history
     .slice(-8)
     .map((entry) => ({ id: entry.id, role: entry.role, content: entry.text }));
+  const attachment =
+    image ?? (pdf ? { mimeType: "application/pdf", data: pdf } : null);
   messages.push({
     id: message.id,
     role: "user",
-    content: image
+    content: attachment
       ? [
           { type: "text", text: message.text },
           {
-            type: "image",
+            type:
+              attachment.mimeType === "application/pdf" ? "document" : "image",
             source: {
               type: "data",
-              mimeType: image.mimeType,
-              value: image.data,
+              mimeType: attachment.mimeType,
+              value: attachment.data,
             },
           },
         ]

@@ -7,8 +7,9 @@ import { Input } from "@/components/ui/input";
 import { useConfirmReceipt } from "@/hooks/use-transactions";
 import { confirmReceipt } from "@/lib/receipt";
 import { runReceiptTurn } from "@/lib/receipt-client";
-import type { CroppedReceiptImage } from "@/lib/receipt-image";
+import { type CroppedReceiptImage, receiptBase64 } from "@/lib/receipt-image";
 import { cn } from "@/lib/utils";
+import { receiptPdfMaxBytes } from "@/schemas/receipt.schema";
 import {
   type ReceiptMessage,
   type ReceiptSessionStore,
@@ -22,8 +23,13 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 
-type ChatError = { key: "notConfigured" | "runFailed" } | { detail: string };
-type RecognitionUpload = CroppedReceiptImage & { name: string };
+type ChatError =
+  | { key: "notConfigured" | "runFailed" | "badPdf" }
+  | { detail: string };
+type RecognitionUpload = (
+  | CroppedReceiptImage
+  | { blob: File; image?: undefined }
+) & { name: string };
 
 /** Renders live reply updates without rerendering the draft or composer. */
 function ReceiptConversation({ store }: { store: ReceiptSessionStore }) {
@@ -100,9 +106,11 @@ export function ReceiptAssistantPage() {
   const chooseButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const inFlight = useRef<AbortController | null>(null);
-  const [preview, setPreview] = useState<{ url: string; name: string } | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<{
+    url: string;
+    name: string;
+    pdf: boolean;
+  } | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
   const [retryUpload, setRetryUpload] = useState<RecognitionUpload | null>(
     null,
@@ -153,6 +161,10 @@ export function ReceiptAssistantPage() {
         message,
         draft: upload ? null : before.draft,
         image: upload?.image,
+        pdf:
+          upload && !upload.image
+            ? await receiptBase64(upload.blob)
+            : undefined,
         abortController,
         locale: i18n.language.startsWith("zh") ? "zh" : "en",
         onReply: ({ text }) => {
@@ -171,17 +183,34 @@ export function ReceiptAssistantPage() {
 
       if (upload) {
         setPreview({
-          url: URL.createObjectURL(upload.blob),
+          url: URL.createObjectURL(
+            upload.image
+              ? upload.blob
+              : upload.blob.slice(0, upload.blob.size, "application/pdf"),
+          ),
           name: upload.name,
+          pdf: !upload.image,
         });
         confirmation.reset();
         setText("");
       }
+      if (!upload && result.state.newPurchase) {
+        setPreview(null);
+        setRetryUpload(null);
+        confirmation.reset();
+      }
       store.setState({
-        ...(upload
+        ...(upload || result.state.newPurchase
           ? { threadId, draftId: crypto.randomUUID(), payeeId: null }
           : {}),
-        messages: [...history, message, { ...reply, text: result.reply.text }],
+        ...(result.state.payeeMatch !== undefined
+          ? { payeeId: result.state.payeeMatch ?? "" }
+          : {}),
+        messages: [
+          ...(result.state.newPurchase ? [] : history),
+          message,
+          { ...reply, text: result.reply.text },
+        ],
         pendingReply: null,
         draft: result.state.draft,
         viewerId: result.state.viewerId,
@@ -243,11 +272,25 @@ export function ReceiptAssistantPage() {
               <summary className="cursor-pointer break-all text-sm font-medium">
                 {t("receipt.preview")} · {preview.name}
               </summary>
-              <img
-                src={preview.url}
-                alt={t("receipt.preview")}
-                className="mt-3 max-h-[65vh] w-full object-contain"
-              />
+              {preview.pdf ? (
+                <a
+                  href={preview.url}
+                  download={
+                    /\.pdf$/i.test(preview.name)
+                      ? preview.name
+                      : `${preview.name}.pdf`
+                  }
+                  className="underline"
+                >
+                  {t("receipt.downloadPdf")}
+                </a>
+              ) : (
+                <img
+                  src={preview.url}
+                  alt={t("receipt.preview")}
+                  className="mt-3 max-h-[65vh] w-full object-contain"
+                />
+              )}
             </details>
           ) : (
             <p className="text-sm text-muted-foreground">
@@ -257,13 +300,28 @@ export function ReceiptAssistantPage() {
           <input
             ref={fileInput}
             type="file"
-            accept="image/*"
+            accept="image/*,application/pdf,.pdf"
             className="hidden"
             aria-label={t("receipt.upload")}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
-              if (file && !busy) setPhoto(file);
+              if (!file || busy) return;
+              if (
+                file.type === "application/pdf" ||
+                /\.pdf$/i.test(file.name)
+              ) {
+                if (!file.size || file.size > receiptPdfMaxBytes) {
+                  setError({ key: "badPdf" });
+                  return;
+                }
+                void send(t("receipt.readRequest"), {
+                  blob: file,
+                  name: file.name,
+                });
+              } else {
+                setPhoto(file);
+              }
             }}
           />
           <Button

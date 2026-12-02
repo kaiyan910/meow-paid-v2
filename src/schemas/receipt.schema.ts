@@ -1,6 +1,7 @@
 import { idSchema } from "@/schemas/api.schema";
 import { z } from "zod";
 
+export const receiptPdfMaxBytes = 4 * 1024 * 1024;
 export const receiptImageMaxBytes = 3 * 1024 * 1024;
 export const receiptImageMaxDimension = 1000;
 export const receiptImageTypes = [
@@ -8,13 +9,18 @@ export const receiptImageTypes = [
   "image/png",
   "image/webp",
 ] as const;
-export const receiptImageSchema = z.object({
-  mimeType: z.enum(receiptImageTypes),
-  data: z
+/** Bounds the encoded payload before the server checks its decoded size. */
+function receiptBase64Schema(maxBytes: number) {
+  return z
     .string()
     .min(4)
-    .max(Math.ceil(receiptImageMaxBytes / 3) * 4)
-    .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    .max(Math.ceil(maxBytes / 3) * 4)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/);
+}
+export const receiptPdfDataSchema = receiptBase64Schema(receiptPdfMaxBytes);
+export const receiptImageSchema = z.object({
+  mimeType: z.enum(receiptImageTypes),
+  data: receiptBase64Schema(receiptImageMaxBytes),
 });
 
 export const receiptAmountSchema = z.string().regex(/^\d{0,9}(?:\.\d{0,2})?$/);
@@ -45,6 +51,8 @@ export type ReceiptImage = z.infer<typeof receiptImageSchema>;
 export const receiptAgentResultSchema = z.object({
   reply: z.string().min(1).max(1800),
   draft: recognizedDraftSchema.nullable(),
+  payeeName: z.string().trim().min(1).max(120).nullable().optional(),
+  newPurchase: z.boolean().optional(),
 });
 
 export const receiptAgentStateSchema = z.object({
@@ -53,6 +61,8 @@ export const receiptAgentStateSchema = z.object({
 });
 export const receiptAgentSnapshotSchema = receiptAgentStateSchema.extend({
   viewerId: idSchema,
+  payeeMatch: idSchema.nullable().optional(),
+  newPurchase: z.boolean().optional(),
 });
 
 export const receiptConfirmSchema = z.object({

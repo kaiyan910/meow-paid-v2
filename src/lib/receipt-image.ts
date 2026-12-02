@@ -119,6 +119,17 @@ export async function prepareReceiptImage(
   if (blob.size > receiptImageMaxBytes)
     throw new Error("Receipt image too large");
 
+  return {
+    blob,
+    image: receiptImageSchema.parse({
+      mimeType: blob.type,
+      data: await receiptBase64(blob),
+    }),
+  };
+}
+
+/** Encodes a size-checked receipt for the upload turn. */
+export async function receiptBase64(blob: Blob) {
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () =>
@@ -128,11 +139,5 @@ export async function prepareReceiptImage(
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
-  return {
-    blob,
-    image: receiptImageSchema.parse({
-      mimeType: blob.type,
-      data: url.split(",")[1],
-    }),
-  };
+  return url.slice(url.indexOf(",") + 1);
 }
