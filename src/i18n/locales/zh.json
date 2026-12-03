@@ -87,6 +87,7 @@
     "subtitle": "由收據建立交易記錄",
     "you": "你",
     "saved": "已記錄 {{date}} 嘅交易 · {{amount}}",
+    "savedWithoutDetails": "交易已入帳。",
     "viewTransaction": "查看交易",
     "title": "收據助手",
     "back": "返回交易列表",

@@ -8,8 +8,12 @@ export type ReceiptMessage = {
   text: string;
   sentAt?: number;
   attachment?: { name: string; kind: "photo" | "pdf" };
-  confirmed?: { id: string; date: string; paidTotal: number };
+  confirmed?: {
+    id: string;
+    details: { date: string; paidTotal: number } | null;
+  };
 };
+export type ReceiptPreview = { messageId: string; blob: Blob };
 type ReceiptSession = {
   threadId: string;
   draftId: string;
@@ -19,6 +23,8 @@ type ReceiptSession = {
   messages: ReceiptMessage[];
   history: ReceiptMessage[];
   review: { replyId: string; messages: ReceiptReviewMessages } | null;
+  preview: ReceiptPreview | null;
+  pendingPreview: ReceiptPreview | null;
   pendingReply: ReceiptMessage | null;
   running: boolean;
   updateDraft: (change: (draft: ReceiptDraft) => ReceiptDraft) => void;
@@ -35,6 +41,8 @@ export function createReceiptSession() {
     messages: [],
     history: [],
     review: null,
+    preview: null,
+    pendingPreview: null,
     pendingReply: null,
     running: false,
     updateDraft: (change) =>

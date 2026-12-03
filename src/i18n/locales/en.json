@@ -87,6 +87,7 @@
     "subtitle": "Turn receipts into transactions",
     "you": "You",
     "saved": "Transaction saved for {{date}} · {{amount}}",
+    "savedWithoutDetails": "Transaction saved.",
     "viewTransaction": "View transaction",
     "title": "Receipt assistant",
     "back": "Back to transactions",

@@ -4,7 +4,14 @@ import { openReceiptPhoto, prepareReceiptImage } from "@/lib/receipt-image";
 import { receiptReviewMessages } from "@/lib/receipt-review-surface";
 import { ReceiptAssistantPage } from "@/screens/receipt-assistant-page";
 import type { ReceiptSessionStore } from "@/store/receipt.store";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useStore } from "zustand";
@@ -42,6 +49,9 @@ vi.mock("@/components/receipt/receipt-review", () => ({
     ) : null;
   },
 }));
+
+const transcript = () =>
+  within(screen.getByRole("list", { name: "Conversation" }));
 
 const encodedSizes: number[][] = [];
 const drawImage = vi.fn();
@@ -144,10 +154,16 @@ it("uploads the cropped receipt and replaces the waiting text in the same reply 
   expect(recognize).not.toHaveBeenCalled();
 
   await user.click(screen.getByRole("button", { name: "Read receipt" }));
-  const waiting = await screen.findByText("Reviewing your receipt");
+  const conversation = await screen.findByRole("list", {
+    name: "Conversation",
+  });
+  const waiting = await within(conversation).findByText(
+    "Reviewing your receipt",
+  );
   const replyBubble = waiting.closest("li");
   expect(replyBubble).toHaveTextContent("Reviewing your receipt...");
   expect(screen.getByText("receipt.png").closest("li")).not.toBe(replyBubble);
+  expect(screen.getByRole("img", { name: "Receipt preview" })).toBeVisible();
   await act(async () => startReply?.());
   expect(screen.getByText("Review your").closest("li")).toBe(replyBubble);
   expect(waiting).not.toBeInTheDocument();
@@ -156,7 +172,9 @@ it("uploads the cropped receipt and replaces the waiting text in the same reply 
     screen.getByRole("textbox", { name: "Message to the receipt assistant" }),
   ).toBeDisabled();
   await act(async () => finish?.(result));
-  expect(screen.getByText(result.reply.text).closest("li")).toBe(replyBubble);
+  expect(transcript().getByText(result.reply.text).closest("li")).toBe(
+    replyBubble,
+  );
   expect(await screen.findByText("Draft for 2026-11-24")).toBeVisible();
   expect(replyBubble).toHaveTextContent("Draft for 2026-11-24");
   expect(encodedSizes).toEqual([[1000, 400]]);
@@ -225,6 +243,7 @@ it("keeps the old draft through a cancelled or failed replacement and retries th
     name: "Retry reading new.png",
   });
   expect(screen.queryByText("Reading the replacement")).not.toBeInTheDocument();
+  expect(screen.getByText("new.png")).toBeVisible();
   expect(screen.getByText("Draft for 2026-11-24")).toBeVisible();
   await user.click(retry);
   expect(await screen.findByText("Draft for 2026-11-25")).toBeVisible();
@@ -271,7 +290,9 @@ it("shows an unreadable PDF reply in the conversation and offers a retry", async
   );
 
   expect(
-    (await screen.findByText("I couldn't read this receipt.")).closest("li"),
+    (await transcript().findByText("I couldn't read this receipt.")).closest(
+      "li",
+    ),
   ).toBeVisible();
   expect(screen.getByText("unreadable.pdf")).toBeVisible();
   expect(
@@ -312,7 +333,10 @@ it("saves from the inline review and shows the recorded transaction in the same 
     ...result,
     state: { ...result.state, draft },
   });
-  saveReceipt.mockResolvedValueOnce("00000000-0000-4000-8000-000000000005");
+  saveReceipt.mockResolvedValueOnce({
+    id: "00000000-0000-4000-8000-000000000005",
+    details: { transaction_date: "2026-11-30T16:30:00.000Z", price: 8 },
+  });
   render(<ReceiptAssistantPage />);
   await user.type(screen.getByRole("textbox"), "Tea for $10");
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -326,7 +350,9 @@ it("saves from the inline review and shows the recorded transaction in the same 
     "/main/transactions/00000000-0000-4000-8000-000000000005/edit",
   );
   expect(screen.getByText("Tea for $10")).toBeVisible();
-  expect(screen.getByText(/Transaction saved for 2026-12-02/)).toBeVisible();
+  expect(
+    transcript().getByText(/Transaction saved for 2026-12-01.*8\.00/),
+  ).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Confirm transaction" }),
   ).toBeNull();

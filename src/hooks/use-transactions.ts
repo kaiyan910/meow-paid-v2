@@ -60,14 +60,25 @@ export function useCreateTransaction() {
   );
 }
 
-/** Saves a reviewed receipt through the confirmation endpoint. */
+const receiptConfirmationDetails = transactionRowSchema.pick({
+  transaction_date: true,
+  price: true,
+});
+
+/** Saves a reviewed receipt and reads back the recorded values, including retries. */
 export function useConfirmReceipt() {
   return useTransactionMutation(
-    (body: z.infer<typeof receiptConfirmSchema>) =>
-      apiFetch("/api/receipt-agent/confirm", idSchema, {
+    async (body: z.infer<typeof receiptConfirmSchema>) => {
+      const id = await apiFetch("/api/receipt-agent/confirm", idSchema, {
         method: "POST",
         body,
-      }),
+      });
+      const details = await apiFetch(
+        transactionPath(id),
+        receiptConfirmationDetails,
+      ).catch(() => null);
+      return { id, details };
+    },
     { changesShops: true, gcTime: 0 },
   );
 }
