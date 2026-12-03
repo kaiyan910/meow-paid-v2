@@ -43,6 +43,12 @@ it("starts with the signed-in payee, then lets the user correct the paid total a
   expect((screen.getByLabelText("Payee") as HTMLSelectElement).value).toBe(
     payer,
   );
+  await user.click(screen.getByRole("button", { name: "Transaction Date" }));
+  await user.click(screen.getByRole("button", { name: /November 25th, 2026/ }));
+  expect(
+    screen.getByRole("button", { name: "Transaction Date" }),
+  ).toHaveTextContent("2026-11-25");
+  expect(store.getState().draft?.date).toBe("2026-11-25");
   const confirm = screen.getByRole("button", {
     name: "Confirm and save transaction",
   });

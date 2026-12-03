@@ -1,7 +1,13 @@
 import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   usePaymentSubtypes,
   useShopCategories,
@@ -15,8 +21,16 @@ import {
   receiptAmountSchema,
 } from "@/schemas/receipt.schema";
 import type { ReceiptSessionStore } from "@/store/receipt.store";
-import { ClipboardList, Loader2, Plus, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { format, parseISO } from "date-fns";
+import { zhHK } from "date-fns/locale/zh-HK";
+import {
+  CalendarIcon,
+  ClipboardList,
+  Loader2,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 
@@ -58,6 +72,62 @@ function AmountInput({
 }
 
 type DraftChange = (change: (draft: ReceiptDraft) => ReceiptDraft) => void;
+
+/** Keeps the receipt date aligned with the payee control on iOS. */
+function ReceiptDateField({
+  date,
+  disabled,
+  change,
+}: { date: string; disabled: boolean; change: DraftChange }) {
+  const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const selected = date ? parseISO(date) : undefined;
+  const label = t("transactions.form.transactionDate");
+  return (
+    <ReviewField id="receipt-date" label={label}>
+      <Popover open={open && !disabled} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            id="receipt-date"
+            type="button"
+            variant="outline"
+            disabled={disabled}
+            className="w-full min-w-0 justify-between px-2 font-normal"
+            aria-label={label}
+            aria-describedby="receipt-date-value"
+          >
+            <span
+              id="receipt-date-value"
+              className={cn("truncate", !date && "text-muted-foreground")}
+            >
+              {date || t("transactions.form.transactionDatePlaceholder")}
+            </span>
+            <CalendarIcon
+              className="hidden min-[360px]:block"
+              aria-hidden="true"
+            />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-0" align="start" aria-label={label}>
+          <Calendar
+            mode="single"
+            selected={selected}
+            defaultMonth={selected}
+            autoFocus
+            locale={i18n.language.startsWith("zh") ? zhHK : undefined}
+            onSelect={(day) => {
+              change((current) => ({
+                ...current,
+                date: day ? format(day, "yyyy-MM-dd") : "",
+              }));
+              setOpen(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+    </ReviewField>
+  );
+}
 
 /** Lets the user pick a saved shop or complete the new shop attached to this draft. */
 function ReceiptShopFields({
@@ -368,22 +438,11 @@ export function ReceiptReview({
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
             <ReceiptShopFields draft={draft} change={changeDraft} />
             <div className="grid grid-cols-2 gap-3">
-              <ReviewField
-                id="receipt-date"
-                label={t("transactions.form.transactionDate")}
-              >
-                <Input
-                  id="receipt-date"
-                  type="date"
-                  value={draft.date}
-                  onChange={(event) =>
-                    changeDraft((current) => ({
-                      ...current,
-                      date: event.target.value,
-                    }))
-                  }
-                />
-              </ReviewField>
+              <ReceiptDateField
+                date={draft.date}
+                disabled={busy}
+                change={changeDraft}
+              />
               <ReviewField
                 id="receipt-payee"
                 label={t("transactions.form.payee")}
