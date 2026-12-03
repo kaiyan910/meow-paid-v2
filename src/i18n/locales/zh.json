@@ -83,6 +83,11 @@
     }
   },
   "receipt": {
+    "attach": "附加收據",
+    "subtitle": "由收據建立交易記錄",
+    "you": "你",
+    "saved": "已記錄 {{date}} 嘅交易 · {{amount}}",
+    "viewTransaction": "查看交易",
     "title": "收據助手",
     "back": "返回交易列表",
     "upload": "揀收據相片或 PDF",

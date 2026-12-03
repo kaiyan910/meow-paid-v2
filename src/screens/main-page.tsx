@@ -46,12 +46,15 @@ const NAV_ITEMS = [
 ] as const;
 const headerActionClass =
   "size-9 border-2 shadow-[2px_2px_0px_0px] shadow-border/60 transition-all active:shadow-none";
+const receiptAssistantPath = "/main/transactions/receipt";
 
 function MainPage({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const router = useRouter();
   const pathname = usePathname();
   const setCreateDialogOpen = useMetaStore((s) => s.setCreateDialogOpen);
+
+  if (pathname === receiptAssistantPath) return children;
 
   const isMetaTab = pathname.startsWith("/main/meta");
   const isTransactionsTab = pathname === "/main/transactions";
@@ -83,7 +86,7 @@ function MainPage({ children }: { children: ReactNode }) {
                 className={headerActionClass}
               >
                 <Link
-                  href="/main/transactions/receipt"
+                  href={receiptAssistantPath}
                   aria-label={t("receipt.title")}
                 >
                   <Bot aria-hidden="true" />

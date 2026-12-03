@@ -1,3 +1,7 @@
+import {
+  receiptReviewEvent,
+  receiptReviewMessages,
+} from "@/lib/receipt-review-surface";
 import { ApiError, requireApiUser } from "@/lib/server/api";
 import {
   prepareReceiptMessages,
@@ -88,6 +92,13 @@ export function POST(request: NextRequest) {
               viewerId: userId,
             },
           });
+          if (result.draft) {
+            send({
+              type: EventType.CUSTOM,
+              name: receiptReviewEvent,
+              value: receiptReviewMessages,
+            });
+          }
           send({ type: EventType.RUN_FINISHED, threadId, runId });
         } catch (error) {
           const code =

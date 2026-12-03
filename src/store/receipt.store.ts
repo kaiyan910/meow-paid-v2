@@ -1,3 +1,4 @@
+import type { ReceiptReviewMessages } from "@/lib/receipt-review-surface";
 import type { ReceiptDraft } from "@/schemas/receipt.schema";
 import { createStore } from "zustand";
 
@@ -5,6 +6,9 @@ export type ReceiptMessage = {
   id: string;
   role: "assistant" | "user";
   text: string;
+  sentAt?: number;
+  attachment?: { name: string; kind: "photo" | "pdf" };
+  confirmed?: { id: string; date: string; paidTotal: number };
 };
 type ReceiptSession = {
   threadId: string;
@@ -13,6 +17,8 @@ type ReceiptSession = {
   viewerId: string | null;
   payeeId: string | null;
   messages: ReceiptMessage[];
+  history: ReceiptMessage[];
+  review: { replyId: string; messages: ReceiptReviewMessages } | null;
   pendingReply: ReceiptMessage | null;
   running: boolean;
   updateDraft: (change: (draft: ReceiptDraft) => ReceiptDraft) => void;
@@ -27,6 +33,8 @@ export function createReceiptSession() {
     viewerId: null,
     payeeId: null,
     messages: [],
+    history: [],
+    review: null,
     pendingReply: null,
     running: false,
     updateDraft: (change) =>

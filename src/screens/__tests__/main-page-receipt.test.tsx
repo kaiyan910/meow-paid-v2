@@ -25,3 +25,15 @@ it("keeps the receipt assistant on the transactions home screen", () => {
   expect(screen.queryByRole("link", { name: "Receipt assistant" })).toBeNull();
   expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
 });
+
+it("lets the receipt assistant occupy a standalone page", () => {
+  navigation.pathname = "/main/transactions/receipt";
+  render(
+    <MainPage>
+      <main aria-label="Receipt chat" />
+    </MainPage>,
+  );
+  expect(screen.getByRole("main", { name: "Receipt chat" })).toBeVisible();
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+});

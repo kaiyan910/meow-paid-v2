@@ -83,6 +83,11 @@
     }
   },
   "receipt": {
+    "attach": "Attach receipt",
+    "subtitle": "Turn receipts into transactions",
+    "you": "You",
+    "saved": "Transaction saved for {{date}} · {{amount}}",
+    "viewTransaction": "View transaction",
     "title": "Receipt assistant",
     "back": "Back to transactions",
     "upload": "Choose receipt photo or PDF",

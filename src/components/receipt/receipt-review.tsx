@@ -15,7 +15,7 @@ import {
   receiptAmountSchema,
 } from "@/schemas/receipt.schema";
 import type { ReceiptSessionStore } from "@/store/receipt.store";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { ClipboardList, Loader2, Plus, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -349,10 +349,13 @@ export function ReceiptReview({
 
   const ready = confirmReceipt(draft, payeeId) !== null;
   return (
-    <Card className="gap-4">
-      <CardHeader className="px-4">
+    <Card className="gap-4 bg-background py-4">
+      <CardHeader className="flex items-center gap-3 px-4">
+        <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary">
+          <ClipboardList className="size-5" aria-hidden="true" />
+        </span>
         <CardTitle>
-          <h3>{t("receipt.review")}</h3>
+          <h2>{t("receipt.review")}</h2>
         </CardTitle>
       </CardHeader>
       <CardContent className="px-4">

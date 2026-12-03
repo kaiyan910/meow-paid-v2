@@ -7,6 +7,10 @@ import {
 import type { ReceiptMessage } from "@/store/receipt.store";
 import { HttpAgent } from "@ag-ui/client";
 import type { Message } from "@ag-ui/core";
+import {
+  receiptReviewEvent,
+  receiptReviewMessagesSchema,
+} from "./receipt-review-surface";
 
 type ReceiptTurn = {
   threadId: string;
@@ -64,6 +68,7 @@ export async function runReceiptTurn(turn: ReceiptTurn) {
     initialState: { draft, locale },
   });
   let snapshot: unknown;
+  let review: unknown;
   let code: string | undefined;
   let finished = false;
   const result = await agent
@@ -87,6 +92,9 @@ export async function runReceiptTurn(turn: ReceiptTurn) {
         onStateSnapshotEvent: ({ event }) => {
           snapshot = event.snapshot;
         },
+        onCustomEvent: ({ event }) => {
+          if (event.name === receiptReviewEvent) review = event.value;
+        },
         onRunErrorEvent: ({ event }) => {
           code = event.code;
         },
@@ -101,8 +109,12 @@ export async function runReceiptTurn(turn: ReceiptTurn) {
   );
   if (!finished || !parsed.success || !reply || !replyText.success)
     throw new Error("receipt_run_failed");
+  const surface = receiptReviewMessagesSchema.safeParse(review);
+  if (parsed.data.draft && !surface.success)
+    throw new Error("receipt_run_failed");
   return {
     state: parsed.data,
+    review: parsed.data.draft && surface.success ? surface.data : null,
     reply: {
       id: reply.id,
       role: "assistant",

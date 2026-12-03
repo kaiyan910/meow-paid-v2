@@ -1,6 +1,7 @@
 import "@/i18n";
 import type { runReceiptTurn } from "@/lib/receipt-client";
 import { openReceiptPhoto, prepareReceiptImage } from "@/lib/receipt-image";
+import { receiptReviewMessages } from "@/lib/receipt-review-surface";
 import { ReceiptAssistantPage } from "@/screens/receipt-assistant-page";
 import type { ReceiptSessionStore } from "@/store/receipt.store";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -8,8 +9,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useStore } from "zustand";
 
-const { recognize } = vi.hoisted(() => ({
+const { recognize, saveReceipt } = vi.hoisted(() => ({
   recognize: vi.fn<typeof runReceiptTurn>(),
+  saveReceipt: vi.fn(),
 }));
 
 vi.mock("@/lib/receipt-client", async (load) => ({
@@ -18,12 +20,26 @@ vi.mock("@/lib/receipt-client", async (load) => ({
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/hooks/use-transactions", () => ({
-  useConfirmReceipt: () => ({ reset: vi.fn(), isPending: false }),
+  useConfirmReceipt: () => ({
+    reset: vi.fn(),
+    isPending: false,
+    mutateAsync: saveReceipt,
+  }),
 }));
 vi.mock("@/components/receipt/receipt-review", () => ({
-  ReceiptReview: ({ store }: { store: ReceiptSessionStore }) => {
+  ReceiptReview: ({
+    store,
+    onConfirm,
+  }: { store: ReceiptSessionStore; onConfirm: () => void }) => {
     const date = useStore(store, (state) => state.draft?.date);
-    return date ? <p>Draft for {date}</p> : null;
+    return date ? (
+      <>
+        <p>Draft for {date}</p>
+        <button type="button" onClick={onConfirm}>
+          Confirm transaction
+        </button>
+      </>
+    ) : null;
   },
 }));
 
@@ -33,6 +49,7 @@ const drawImage = vi.fn();
 beforeEach(() => {
   encodedSizes.length = 0;
   recognize.mockReset();
+  saveReceipt.mockReset();
   vi.stubGlobal(
     "createImageBitmap",
     vi.fn(
@@ -81,6 +98,7 @@ afterEach(() => {
 
 function recognized(date: string): Awaited<ReturnType<typeof runReceiptTurn>> {
   return {
+    review: receiptReviewMessages,
     state: {
       locale: "en",
       viewerId: "00000000-0000-4000-8000-000000000001",
@@ -129,6 +147,7 @@ it("uploads the cropped receipt and replaces the waiting text in the same reply 
   const waiting = await screen.findByText("Reviewing your receipt");
   const replyBubble = waiting.closest("li");
   expect(replyBubble).toHaveTextContent("Reviewing your receipt...");
+  expect(screen.getByText("receipt.png").closest("li")).not.toBe(replyBubble);
   await act(async () => startReply?.());
   expect(screen.getByText("Review your").closest("li")).toBe(replyBubble);
   expect(waiting).not.toBeInTheDocument();
@@ -139,6 +158,7 @@ it("uploads the cropped receipt and replaces the waiting text in the same reply 
   await act(async () => finish?.(result));
   expect(screen.getByText(result.reply.text).closest("li")).toBe(replyBubble);
   expect(await screen.findByText("Draft for 2026-11-24")).toBeVisible();
+  expect(replyBubble).toHaveTextContent("Draft for 2026-11-24");
   expect(encodedSizes).toEqual([[1000, 400]]);
   expect(recognize).toHaveBeenCalledOnce();
   expect(recognize.mock.calls[0][0].image).toEqual({
@@ -234,6 +254,31 @@ it("reads a PDF without opening the photo cropper", async () => {
   expect(createImageBitmap).not.toHaveBeenCalled();
 });
 
+it("shows an unreadable PDF reply in the conversation and offers a retry", async () => {
+  const user = userEvent.setup();
+  const result = recognized("2026-12-02");
+  recognize.mockResolvedValue({
+    state: { ...result.state, draft: null },
+    review: null,
+    reply: { ...result.reply, text: "I couldn't read this receipt." },
+  });
+  render(<ReceiptAssistantPage />);
+  await user.upload(
+    screen.getByLabelText("Choose receipt photo or PDF"),
+    new File(["%PDF-1.4\n%%EOF"], "unreadable.pdf", {
+      type: "application/pdf",
+    }),
+  );
+
+  expect(
+    (await screen.findByText("I couldn't read this receipt.")).closest("li"),
+  ).toBeVisible();
+  expect(screen.getByText("unreadable.pdf")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Retry reading unreadable.pdf" }),
+  ).toBeVisible();
+});
+
 it("opens a review draft from a purchase described in chat", async () => {
   const user = userEvent.setup();
   recognize.mockResolvedValue(recognized("2026-12-02"));
@@ -243,4 +288,51 @@ it("opens a review draft from a purchase described in chat", async () => {
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("Draft for 2026-12-02")).toBeVisible();
   expect(recognize.mock.calls[0][0].message.text).toBe(purchase);
+});
+
+it("saves from the inline review and shows the recorded transaction in the same conversation", async () => {
+  const user = userEvent.setup();
+  const result = recognized("2026-12-02");
+  const draft = {
+    date: "2026-12-02",
+    newShop: null,
+    discount: "0",
+    shopId: "00000000-0000-4000-8000-000000000002",
+    paidTotal: "10.00",
+    lines: [
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        label: "Tea",
+        amount: "10.00",
+        subtypeId: "00000000-0000-4000-8000-000000000004",
+      },
+    ],
+  };
+  recognize.mockResolvedValueOnce({
+    ...result,
+    state: { ...result.state, draft },
+  });
+  saveReceipt.mockResolvedValueOnce("00000000-0000-4000-8000-000000000005");
+  render(<ReceiptAssistantPage />);
+  await user.type(screen.getByRole("textbox"), "Tea for $10");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Confirm transaction" }),
+  );
+
+  const link = await screen.findByRole("link", { name: "View transaction" });
+  expect(link).toHaveAttribute(
+    "href",
+    "/main/transactions/00000000-0000-4000-8000-000000000005/edit",
+  );
+  expect(screen.getByText("Tea for $10")).toBeVisible();
+  expect(screen.getByText(/Transaction saved for 2026-12-02/)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Confirm transaction" }),
+  ).toBeNull();
+  expect(saveReceipt).toHaveBeenCalledWith({
+    draft,
+    payeeId: result.state.viewerId,
+    draftId: expect.any(String),
+  });
 });

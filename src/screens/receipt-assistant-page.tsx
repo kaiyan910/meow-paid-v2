@@ -1,116 +1,47 @@
 "use client";
 
+import {
+  ReceiptConversation,
+  type ReceiptPreview,
+} from "@/components/receipt/receipt-conversation";
 import { ReceiptCropDialog } from "@/components/receipt/receipt-crop-dialog";
-import { ReceiptReview } from "@/components/receipt/receipt-review";
+import { ReceiptReviewSurface } from "@/components/receipt/receipt-review-surface";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirmReceipt } from "@/hooks/use-transactions";
 import { confirmReceipt } from "@/lib/receipt";
 import { runReceiptTurn } from "@/lib/receipt-client";
 import { type CroppedReceiptImage, receiptBase64 } from "@/lib/receipt-image";
-import { cn } from "@/lib/utils";
 import { receiptPdfMaxBytes } from "@/schemas/receipt.schema";
 import {
   type ReceiptMessage,
-  type ReceiptSessionStore,
   createReceiptSession,
 } from "@/store/receipt.store";
 import { useTransactionStore } from "@/store/transaction.store";
-import { ArrowLeft, ArrowUp, Bot, Upload } from "lucide-react";
+import { ArrowLeft, Paperclip, ReceiptText, Send } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 
-type ChatError =
-  | { key: "notConfigured" | "runFailed" | "badPdf" }
-  | { detail: string };
+type ChatError = "notConfigured" | "runFailed" | "badPdf";
 type RecognitionUpload = (
   | CroppedReceiptImage
   | { blob: File; image?: undefined }
 ) & { name: string };
 
-/** Renders live reply updates without rerendering the draft or composer. */
-function ReceiptConversation({ store }: { store: ReceiptSessionStore }) {
-  const { t } = useTranslation();
-  const messages = useStore(store, (state) => state.messages);
-  const pendingReply = useStore(store, (state) => state.pendingReply);
-  const running = useStore(store, (state) => state.running);
-  const scrollPane = useRef<HTMLDivElement>(null);
-  const followLatest = useRef(true);
-
-  useEffect(() => {
-    const pane = scrollPane.current;
-    if (pane && followLatest.current) pane.scrollTop = pane.scrollHeight;
-  });
-
-  if (!messages.length) return null;
-  const visibleMessages = pendingReply ? [...messages, pendingReply] : messages;
-
-  return (
-    <div
-      ref={scrollPane}
-      className="max-h-72 overflow-y-auto rounded-md border border-border px-3 py-3"
-      onScroll={({ currentTarget: pane }) => {
-        followLatest.current =
-          pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 16;
-      }}
-    >
-      <ol
-        aria-label={t("receipt.conversation")}
-        aria-live="polite"
-        aria-busy={running && Boolean(pendingReply?.text)}
-        className="flex flex-col gap-3"
-      >
-        {visibleMessages.map((message) => (
-          <li
-            key={message.id}
-            className={cn(
-              "flex max-w-[92%] items-start gap-2 rounded-md px-3 py-2 text-sm",
-              message.role === "user"
-                ? "self-end bg-primary/10"
-                : "self-start bg-muted",
-            )}
-          >
-            {message.role === "assistant" ? (
-              <Bot className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            ) : null}
-            <span className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {message.text || (
-                <span className="text-muted-foreground">
-                  {t("receipt.working")}
-                  <span
-                    aria-hidden="true"
-                    className="inline-block motion-safe:animate-receipt-reply-dots"
-                  >
-                    ...
-                  </span>
-                </span>
-              )}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-/** Runs a receipt conversation and discards its state when the user leaves. */
+/** Runs the standalone receipt conversation for the lifetime of this page. */
 export function ReceiptAssistantPage() {
   const { t, i18n } = useTranslation();
-  const router = useRouter();
   const [store] = useState(createReceiptSession);
   const running = useStore(store, (state) => state.running);
+  const review = useStore(store, (state) => state.review);
   const fileInput = useRef<HTMLInputElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const inFlight = useRef<AbortController | null>(null);
-  const [preview, setPreview] = useState<{
-    url: string;
-    name: string;
-    pdf: boolean;
-  } | null>(null);
+  const saving = useRef(false);
+  const [preview, setPreview] = useState<ReceiptPreview | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
   const [retryUpload, setRetryUpload] = useState<RecognitionUpload | null>(
     null,
@@ -128,20 +59,25 @@ export function ReceiptAssistantPage() {
     [preview],
   );
 
+  /** Keeps the existing draft open until a replacement has finished successfully. */
   async function send(messageText: string, upload?: RecognitionUpload) {
     const before = store.getState();
-    if (before.running || confirmation.isPending) return false;
+    if (before.running || saving.current) return false;
     const abortController = new AbortController();
     inFlight.current = abortController;
     setError(null);
     if (upload) setRetryUpload(null);
 
     const threadId = upload ? crypto.randomUUID() : before.threadId;
-    const history = upload ? [] : before.messages;
+    const history = upload ? [] : before.history;
     const message: ReceiptMessage = {
       id: crypto.randomUUID(),
       role: "user",
       text: messageText,
+      sentAt: Date.now(),
+      ...(upload && {
+        attachment: { name: upload.name, kind: upload.image ? "photo" : "pdf" },
+      }),
     };
     const reply: ReceiptMessage = {
       id: crypto.randomUUID(),
@@ -174,45 +110,58 @@ export function ReceiptAssistantPage() {
       });
       if (abortController.signal.aborted) return false;
 
+      const finishedReply = {
+        ...reply,
+        text: result.reply.text,
+        sentAt: Date.now(),
+      };
       if (upload && !result.state.draft) {
-        store.setState({ messages: before.messages, pendingReply: null });
+        store.setState({
+          messages: [...before.messages, message, finishedReply],
+          pendingReply: null,
+        });
         setRetryUpload(upload);
-        setError({ detail: result.reply.text });
         return false;
       }
 
-      if (upload) {
-        setPreview({
-          url: URL.createObjectURL(
-            upload.image
-              ? upload.blob
-              : upload.blob.slice(0, upload.blob.size, "application/pdf"),
-          ),
-          name: upload.name,
-          pdf: !upload.image,
-        });
-        confirmation.reset();
-        setText("");
+      const newPurchase = Boolean(upload || result.state.newPurchase);
+      if (newPurchase || !result.state.draft) {
+        setPreview(
+          upload
+            ? {
+                messageId: message.id,
+                url: URL.createObjectURL(
+                  upload.image
+                    ? upload.blob
+                    : upload.blob.slice(0, upload.blob.size, "application/pdf"),
+                ),
+              }
+            : null,
+        );
+        if (newPurchase) {
+          setRetryUpload(null);
+          confirmation.reset();
+        }
       }
-      if (!upload && result.state.newPurchase) {
-        setPreview(null);
-        setRetryUpload(null);
-        confirmation.reset();
-      }
+
       store.setState({
-        ...(upload || result.state.newPurchase
+        ...(newPurchase
           ? { threadId, draftId: crypto.randomUUID(), payeeId: null }
           : {}),
         ...(result.state.payeeMatch !== undefined
           ? { payeeId: result.state.payeeMatch ?? "" }
           : {}),
-        messages: [
-          ...(result.state.newPurchase ? [] : history),
+        messages: [...before.messages, message, finishedReply],
+        history: [
+          ...(newPurchase ? [] : history.slice(-6)),
           message,
-          { ...reply, text: result.reply.text },
+          finishedReply,
         ],
         pendingReply: null,
         draft: result.state.draft,
+        review: result.review
+          ? { replyId: reply.id, messages: result.review }
+          : null,
         viewerId: result.state.viewerId,
       });
       return true;
@@ -220,12 +169,11 @@ export function ReceiptAssistantPage() {
       if (abortController.signal.aborted) return false;
       store.setState({ messages: before.messages, pendingReply: null });
       if (upload) setRetryUpload(upload);
-      setError({
-        key:
-          failure instanceof Error && failure.message === "not_configured"
-            ? "notConfigured"
-            : "runFailed",
-      });
+      setError(
+        failure instanceof Error && failure.message === "not_configured"
+          ? "notConfigured"
+          : "runFailed",
+      );
       return false;
     } finally {
       if (!abortController.signal.aborted) store.setState({ running: false });
@@ -233,108 +181,111 @@ export function ReceiptAssistantPage() {
     }
   }
 
+  /** Writes the reconciled draft and leaves the saved transaction in the conversation. */
   async function save() {
-    const { draft, draftId, payeeId, viewerId } = store.getState();
+    const { draft, draftId, payeeId, viewerId, running } = store.getState();
     const payer = payeeId ?? viewerId;
-    if (!draft || !payer || !confirmReceipt(draft, payer) || busy) return;
+    if (!draft || !payer || running || saving.current) return;
+    const values = confirmReceipt(draft, payer);
+    if (!values) return;
+
+    saving.current = true;
     try {
-      await confirmation.mutateAsync({ draftId, draft, payeeId: payer });
+      const id = await confirmation.mutateAsync({
+        draftId,
+        draft,
+        payeeId: payer,
+      });
       const [year, month] = draft.date.split("-").map(Number);
       useTransactionStore.getState().setMonth(year, month - 1);
-      router.replace("/main/transactions");
+      setPreview(null);
+      setRetryUpload(null);
+      setError(null);
+      store.setState((state) => ({
+        threadId: crypto.randomUUID(),
+        draftId: crypto.randomUUID(),
+        draft: null,
+        payeeId: null,
+        review: null,
+        history: [],
+        messages: [
+          ...state.messages,
+          {
+            id: crypto.randomUUID(),
+            role: "user",
+            text: t("receipt.confirm"),
+            sentAt: Date.now(),
+          },
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            text: "",
+            sentAt: Date.now(),
+            confirmed: { id, date: draft.date, paidTotal: values.paidTotal },
+          },
+        ],
+      }));
     } catch {
       // The draft ID stays the same for a retry after a failed response.
+    } finally {
+      saving.current = false;
     }
   }
 
   return (
-    <div className="flex flex-col gap-5 p-4 sm:p-6">
-      <header className="flex items-center gap-3">
-        <Button
-          asChild
-          variant="ghost"
-          size="icon"
-          aria-label={t("receipt.back")}
-        >
-          <Link href="/main/transactions">
-            <ArrowLeft aria-hidden="true" />
-          </Link>
-        </Button>
-        <h2 ref={heading} tabIndex={-1} className="text-lg font-bold">
-          {t("receipt.title")}
-        </h2>
+    <div className="flex h-dvh flex-col overflow-hidden bg-background font-sans">
+      <header className="shrink-0 border-b bg-background">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 px-3 py-3 sm:px-8">
+          <Button
+            asChild
+            variant="ghost"
+            size="icon-lg"
+            aria-label={t("receipt.back")}
+          >
+            <Link href="/main/transactions">
+              <ArrowLeft aria-hidden="true" />
+            </Link>
+          </Button>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground">
+            <ReceiptText className="size-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h1 ref={heading} tabIndex={-1} className="text-base font-bold">
+              {t("receipt.title")}
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              {t("receipt.subtitle")}
+            </p>
+          </div>
+        </div>
       </header>
 
-      <section aria-label={t("receipt.title")} className="flex flex-col gap-3">
-        <div className="flex flex-col gap-3 rounded-md border-2 border-dashed border-border p-4">
-          {preview ? (
-            <details>
-              <summary className="cursor-pointer break-all text-sm font-medium">
-                {t("receipt.preview")} · {preview.name}
-              </summary>
-              {preview.pdf ? (
-                <a
-                  href={preview.url}
-                  download={
-                    /\.pdf$/i.test(preview.name)
-                      ? preview.name
-                      : `${preview.name}.pdf`
-                  }
-                  className="underline"
-                >
-                  {t("receipt.downloadPdf")}
-                </a>
-              ) : (
-                <img
-                  src={preview.url}
-                  alt={t("receipt.preview")}
-                  className="mt-3 max-h-[65vh] w-full object-contain"
-                />
-              )}
-            </details>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {t("receipt.uploadHint")}
+      <ReceiptConversation
+        store={store}
+        preview={preview}
+        review={
+          review && (
+            <ReceiptReviewSurface
+              messages={review.messages}
+              store={store}
+              busy={busy}
+              saving={confirmation.isPending}
+              saveError={confirmation.isError}
+              onConfirm={() => {
+                void save();
+              }}
+            />
+          )
+        }
+      />
+
+      <footer className="shrink-0 border-t bg-background pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto flex max-w-3xl flex-col gap-2 px-3 py-3 sm:px-8">
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {t(`receipt.${error}`)}
             </p>
           )}
-          <input
-            ref={fileInput}
-            type="file"
-            accept="image/*,application/pdf,.pdf"
-            className="hidden"
-            aria-label={t("receipt.upload")}
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (!file || busy) return;
-              if (
-                file.type === "application/pdf" ||
-                /\.pdf$/i.test(file.name)
-              ) {
-                if (!file.size || file.size > receiptPdfMaxBytes) {
-                  setError({ key: "badPdf" });
-                  return;
-                }
-                void send(t("receipt.readRequest"), {
-                  blob: file,
-                  name: file.name,
-                });
-              } else {
-                setPhoto(file);
-              }
-            }}
-          />
-          <Button
-            ref={chooseButton}
-            type="button"
-            variant="outline"
-            className="self-start"
-            disabled={busy}
-            onClick={() => fileInput.current?.click()}
-          >
-            <Upload aria-hidden="true" />
-            {t(preview ? "receipt.replace" : "receipt.upload")}
-          </Button>
           {retryUpload && (
             <Button
               type="button"
@@ -350,47 +301,72 @@ export function ReceiptAssistantPage() {
               </span>
             </Button>
           )}
-        </div>
-        <ReceiptConversation store={store} />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {"key" in error ? t(`receipt.${error.key}`) : error.detail}
-          </p>
-        )}
-        <form
-          className="flex items-center gap-2"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (text.trim() && (await send(text.trim()))) setText("");
-          }}
-        >
-          <Input
-            aria-label={t("receipt.message")}
-            placeholder={t("receipt.messagePlaceholder")}
-            value={text}
-            maxLength={2000}
-            disabled={busy}
-            onChange={(event) => setText(event.target.value)}
-          />
-          <Button
-            type="submit"
-            size="icon"
-            aria-label={t("receipt.send")}
-            disabled={busy || !text.trim()}
+          <form
+            className="flex items-center gap-2"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (text.trim() && (await send(text.trim()))) setText("");
+            }}
           >
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </form>
-      </section>
-      <ReceiptReview
-        store={store}
-        busy={busy}
-        saving={confirmation.isPending}
-        saveError={confirmation.isError}
-        onConfirm={() => {
-          void save();
-        }}
-      />
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/*,application/pdf,.pdf"
+              className="hidden"
+              aria-label={t("receipt.upload")}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (!file || busy) return;
+                if (
+                  file.type === "application/pdf" ||
+                  /\.pdf$/i.test(file.name)
+                ) {
+                  if (!file.size || file.size > receiptPdfMaxBytes) {
+                    setError("badPdf");
+                    return;
+                  }
+                  void send(t("receipt.readRequest"), {
+                    blob: file,
+                    name: file.name,
+                  });
+                } else {
+                  setPhoto(file);
+                }
+              }}
+            />
+            <Button
+              ref={chooseButton}
+              type="button"
+              variant="outline"
+              size="icon-lg"
+              aria-label={t("receipt.attach")}
+              disabled={busy}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Paperclip aria-hidden="true" />
+            </Button>
+            <Input
+              className="h-10"
+              aria-label={t("receipt.message")}
+              placeholder={t("receipt.messagePlaceholder")}
+              value={text}
+              maxLength={2000}
+              disabled={busy}
+              onChange={(event) => setText(event.target.value)}
+            />
+            <Button
+              type="submit"
+              size="icon-lg"
+              aria-label={t("receipt.send")}
+              disabled={busy || !text.trim()}
+            >
+              <Send aria-hidden="true" />
+            </Button>
+          </form>
+        </div>
+      </footer>
+
       {photo && (
         <ReceiptCropDialog
           file={photo}

@@ -194,6 +194,16 @@ it("streams the receipt reply before the draft is complete and applies later cor
   expect(first.state.viewerId).toBe(payer);
   expect(first.state.draft?.shopId).toBe(shop);
   expect(first.state.draft?.lines[0].subtypeId).toBe(food);
+  expect(first.review).toMatchObject([
+    { version: "1.0", createSurface: { surfaceId: "receipt-review" } },
+    {
+      version: "1.0",
+      updateComponents: {
+        surfaceId: "receipt-review",
+        components: [{ component: "ReceiptReview" }],
+      },
+    },
+  ]);
   expect(mocks.from.mock.calls.map(([table]) => table)).toEqual([
     "shops",
     "payment_subtypes",
