@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const payer = "00000000-0000-4000-8000-000000000001";
 const shop = "00000000-0000-4000-8000-000000000002";
 const food = "00000000-0000-4000-8000-000000000003";
+const daily = "00000000-0000-4000-8000-000000000004";
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/server/supabase", () => ({
@@ -19,14 +20,55 @@ vi.mock("@/lib/server/supabase", () => ({
   }),
 }));
 
-const draft = {
+const modelDraft = {
   shopId: shop,
   newShop: null,
   date: "2026-11-24",
   discount: "0",
   paidTotal: "12.35",
-  lines: [{ label: "Tea", amount: "12.35", subtypeId: food }],
+  lines: [
+    {
+      label: "Tea",
+      amount: "12.35",
+      itemKind: "food_or_drink",
+      subtypeCode: "S2",
+    },
+  ],
 };
+
+function mockCatalogTables(overrides?: Partial<Record<string, unknown[]>>) {
+  mocks.from.mockImplementation((table: string) => {
+    const query = {
+      select: () => query,
+      order: () => query,
+      range: () => query,
+      ilike: () => query,
+      limit: () => query,
+      abortSignal: async () => ({
+        data:
+          overrides?.[table] ??
+          (table === "shops"
+            ? [{ id: shop, name: "Market" }]
+            : table === "payment_subtypes"
+              ? [
+                  {
+                    id: daily,
+                    name: "日常用品",
+                    payment_types: { name: "生活" },
+                  },
+                  {
+                    id: food,
+                    name: "飲品",
+                    payment_types: { name: "飲食" },
+                  },
+                ]
+              : []),
+        error: null,
+      }),
+    };
+    return query;
+  });
+}
 
 function modelResponse(
   output: string | Array<{ name: string; args: unknown }>,
@@ -85,22 +127,7 @@ it("streams the receipt reply before the draft is complete and applies later cor
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
   vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
   vi.stubEnv("LANGSMITH_TRACING", "true");
-  mocks.from.mockImplementation((table: string) => {
-    const query = {
-      select: () => query,
-      order: () => query,
-      range: () => query,
-      ilike: () => query,
-      abortSignal: async () => ({
-        data:
-          table === "shops"
-            ? [{ id: shop, name: "Market" }]
-            : [{ id: food, name: "Food" }],
-        error: null,
-      }),
-    };
-    return query;
-  });
+  mockCatalogTables();
   const modelRequests: string[] = [];
   const requestBodies: string[] = [];
   let releaseDraft: (() => void) | undefined;
@@ -121,32 +148,41 @@ it("streams the receipt reply before the draft is complete and applies later cor
     modelRequests.push(String(init.body));
     const payload = JSON.parse(String(init.body)) as {
       stream: boolean;
+      temperature: number;
+      messages: Array<{ role: string; content: string }>;
       tools: Array<{ function: { name: string } }>;
     };
     expect(payload.stream).toBe(true);
+    expect(payload.temperature).toBe(0.1);
     expect(payload.tools.map(({ function: { name } }) => name)).toEqual([
       "list_shops",
-      "list_payment_subtypes",
       "list_shop_categories",
     ]);
+    expect(payload.messages[0].content).toContain('"type":"飲食"');
+    expect(payload.messages[0].content).toContain('"code":"S2","name":"飲品"');
+    expect(payload.messages[0].content).toContain("日常用品");
     if (modelRequests.length === 1) {
       return modelResponse([
         { name: "list_shops", args: { search: "Market", offset: 0 } },
-        { name: "list_payment_subtypes", args: { search: null, offset: 0 } },
       ]);
     }
     if (modelRequests.length === 2) {
       return modelResponse(
-        JSON.stringify({ reply: '收據 "茶" 🐱。', draft }).replace(
+        JSON.stringify({ reply: '收據 "茶" 🐱。', draft: modelDraft }).replace(
           "🐱",
           "\\ud83d\\udc31",
         ),
         remainingDraft,
       );
     }
+    expect(payload.messages[0].content).toContain('"subtypeCode":"S2"');
     return modelResponse(
       JSON.stringify({
-        draft: { ...draft, date: "2026-11-25" },
+        draft: {
+          ...modelDraft,
+          date: "2026-11-25",
+          lines: [{ label: "Tea", amount: "12.35", subtypeCode: "S2" }],
+        },
         reply: "Updated the receipt date.",
       }),
     );
@@ -194,6 +230,7 @@ it("streams the receipt reply before the draft is complete and applies later cor
   expect(first.state.viewerId).toBe(payer);
   expect(first.state.draft?.shopId).toBe(shop);
   expect(first.state.draft?.lines[0].subtypeId).toBe(food);
+  expect("itemKind" in (first.state.draft?.lines[0] ?? {})).toBe(false);
   expect(first.review).toMatchObject([
     { version: "1.0", createSurface: { surfaceId: "receipt-review" } },
     {
@@ -205,8 +242,8 @@ it("streams the receipt reply before the draft is complete and applies later cor
     },
   ]);
   expect(mocks.from.mock.calls.map(([table]) => table)).toEqual([
-    "shops",
     "payment_subtypes",
+    "shops",
   ]);
   expect(modelRequests[0]).toContain(`data:image/png;base64,${image.data}`);
 
@@ -224,6 +261,7 @@ it("streams the receipt reply before the draft is complete and applies later cor
     abortController: new AbortController(),
   });
   expect(edited.state.draft?.date).toBe("2026-11-25");
+  expect(edited.state.draft?.lines[0].subtypeId).toBe(food);
   expect(edited.reply.text).toBe("Updated the receipt date.");
   expect(requestBodies[1]).not.toContain(image.data);
   expect(modelRequests[2]).not.toContain(image.data);
@@ -232,6 +270,7 @@ it("streams the receipt reply before the draft is complete and applies later cor
 it("reports a failed run when the draft JSON is cut off after the reply", async () => {
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
   vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
+  mockCatalogTables();
   vi.stubGlobal("fetch", async (resource: string, init: RequestInit) => {
     if (resource === "/api/receipt-agent")
       return POST(
@@ -322,6 +361,7 @@ function pdfOfSize(size: number) {
 it("forwards a 4 MB PDF to OpenRouter as an inline file and returns a review draft", async () => {
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
   vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
+  mockCatalogTables();
   const pdf = pdfOfSize(4 * 1024 * 1024);
   let payload: unknown;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -334,7 +374,7 @@ it("forwards a 4 MB PDF to OpenRouter as an inline file and returns a review dra
       );
     payload = JSON.parse(String(init.body)).messages.at(-1).content;
     return modelResponse(
-      JSON.stringify({ reply: "Review your receipt.", draft }),
+      JSON.stringify({ reply: "Review your receipt.", draft: modelDraft }),
     );
   });
   const result = await runReceiptTurn({
@@ -365,10 +405,10 @@ it.each([0, 1, 2])(
   async (count) => {
     vi.stubEnv("OPENROUTER_API_KEY", "test-key");
     vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
-    const query = {
-      select: () => query,
-      ilike: vi.fn(() => query),
-      limit: () => query,
+    const profileQuery = {
+      select: () => profileQuery,
+      ilike: vi.fn(() => profileQuery),
+      limit: () => profileQuery,
       abortSignal: async () => ({
         data: Array.from({ length: count }, () => ({
           user_id: payer,
@@ -377,7 +417,18 @@ it.each([0, 1, 2])(
         error: null,
       }),
     };
-    mocks.from.mockReturnValue(query);
+    const subtypeQuery = {
+      select: () => subtypeQuery,
+      order: () => subtypeQuery,
+      range: () => subtypeQuery,
+      abortSignal: async () => ({
+        data: [{ id: food, name: "飲品", payment_types: { name: "飲食" } }],
+        error: null,
+      }),
+    };
+    mocks.from.mockImplementation((table: string) =>
+      table === "profiles" ? profileQuery : subtypeQuery,
+    );
     const purchase = "kenny 今日喺百佳買咗 $10 早餐";
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url === "/api/receipt-agent")
@@ -396,9 +447,16 @@ it.each([0, 1, 2])(
         JSON.stringify({
           reply: "請核對草稿。",
           draft: {
-            ...draft,
+            ...modelDraft,
             paidTotal: "10",
-            lines: [{ label: "早餐", amount: "10", subtypeId: null }],
+            lines: [
+              {
+                label: "早餐",
+                amount: "10",
+                itemKind: "food_or_drink",
+                subtypeCode: null,
+              },
+            ],
           },
           payeeName: "kenny",
           newPurchase: true,
@@ -413,7 +471,7 @@ it.each([0, 1, 2])(
       locale: "zh",
       abortController: new AbortController(),
     });
-    expect(query.ilike).toHaveBeenCalledWith("display_name", "kenny");
+    expect(profileQuery.ilike).toHaveBeenCalledWith("display_name", "kenny");
     expect(result.state.payeeMatch).toBe(count === 1 ? payer : null);
     expect(result.state.draft?.lines[0].amount).toBe("10");
   },

@@ -28,10 +28,23 @@ const newShopSchema = z.object({
   name: z.string().trim().max(120),
   categoryId: idSchema.nullable(),
 });
+export const receiptItemKindSchema = z.enum([
+  "food_or_drink",
+  "household",
+  "service_or_fee",
+  "other",
+]);
+
 const recognizedLineSchema = z.object({
   label: z.string().max(160),
   amount: receiptAmountSchema,
   subtypeId: idSchema.nullable(),
+});
+const modelRecognizedLineSchema = z.object({
+  label: z.string().max(160),
+  amount: receiptAmountSchema,
+  itemKind: receiptItemKindSchema,
+  subtypeCode: z.string().trim().max(120).nullable(),
 });
 const recognizedDraftSchema = z.object({
   shopId: idSchema.nullable(),
@@ -40,6 +53,15 @@ const recognizedDraftSchema = z.object({
   discount: receiptAmountSchema,
   paidTotal: receiptAmountSchema,
   lines: recognizedLineSchema.array().max(120),
+});
+const modelRecognizedDraftSchema = recognizedDraftSchema.extend({
+  lines: modelRecognizedLineSchema.array().max(120),
+});
+const modelRecognizedDraftParseSchema = recognizedDraftSchema.extend({
+  lines: modelRecognizedLineSchema
+    .extend({ itemKind: receiptItemKindSchema.optional() })
+    .array()
+    .max(120),
 });
 
 export const receiptDraftSchema = recognizedDraftSchema.extend({
@@ -53,6 +75,16 @@ export const receiptAgentResultSchema = z.object({
   draft: recognizedDraftSchema.nullable(),
   payeeName: z.string().trim().min(1).max(120).nullable().optional(),
   newPurchase: z.boolean().optional(),
+});
+
+/** Model-facing output schema that asks for itemKind and subtypeCode before server-side UUID mapping. */
+export const receiptAgentModelResultSchema = receiptAgentResultSchema.extend({
+  draft: modelRecognizedDraftSchema.nullable(),
+});
+
+/** Runtime parser for model output, allowing follow-up edits to omit itemKind. */
+export const receiptAgentModelParseSchema = receiptAgentResultSchema.extend({
+  draft: modelRecognizedDraftParseSchema.nullable(),
 });
 
 export const receiptAgentStateSchema = z.object({
