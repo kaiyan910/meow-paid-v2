@@ -4,7 +4,11 @@ import { Paperclip, Send } from "lucide-react";
 import { type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-export type ReceiptChatError = "notConfigured" | "runFailed" | "badPdf";
+export type ReceiptChatError =
+  | "notConfigured"
+  | "runFailed"
+  | "runTimeout"
+  | "badPdf";
 
 /** Owns the local text input and actions for the receipt chat. */
 export function ReceiptComposer({

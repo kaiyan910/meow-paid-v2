@@ -1,4 +1,4 @@
-import { POST } from "@/app/api/receipt-agent/route";
+import { POST, maxDuration } from "@/app/api/receipt-agent/route";
 import { runReceiptTurn } from "@/lib/receipt-client";
 import type { ReceiptMessage } from "@/store/receipt.store";
 // @vitest-environment node
@@ -118,9 +118,105 @@ function modelResponse(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+/** Make native abort deadlines advance with the test clock. */
+function useReceiptClock() {
+  vi.useFakeTimers();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(
+      () => controller.abort(new DOMException("Timeout", "TimeoutError")),
+      ms,
+    );
+    return controller.signal;
+  });
+}
+
+/** Simulate a network request that only settles on disconnect. */
+function stallRequest() {
+  const aborted = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          aborted();
+          reject(init.signal?.reason);
+        });
+      }),
+  );
+  return aborted;
+}
+
+it("stops a stalled model after five minutes and sends a timeout event", async () => {
+  vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+  vi.stubEnv("OPENROUTER_RECEIPT_MODEL", "test/model");
+  mockCatalogTables();
+  useReceiptClock();
+  const aborted = stallRequest();
+  const response = await POST(
+    new NextRequest("http://localhost/api/receipt-agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-meowpaid": "1" },
+      body: JSON.stringify({
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
+        state: { draft: null, locale: "en" },
+        messages: [{ role: "user", content: "Tea $12" }],
+      }),
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(aborted).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(aborted).toHaveBeenCalledOnce();
+  expect(maxDuration).toBeGreaterThanOrEqual(300);
+
+  // Replay the server stream before the browser's own deadline can fire.
+  vi.stubGlobal("fetch", async () => response);
+  const timedOut = expect(readReceipt(new AbortController())).rejects.toThrow(
+    "receipt_timeout",
+  );
+  await vi.advanceTimersByTimeAsync(100);
+  await timedOut;
+});
+
+/** Submit an image through the real receipt client against the stubbed API. */
+function readReceipt(abortController: AbortController) {
+  return runReceiptTurn({
+    threadId: crypto.randomUUID(),
+    history: [],
+    message: {
+      id: crypto.randomUUID(),
+      role: "user",
+      text: "Read this receipt",
+    },
+    image: { mimeType: "image/png", data: "AAAA" },
+    draft: null,
+    locale: "zh",
+    abortController,
+  });
+}
+
+it("disconnects after five minutes even when the API never responds", async () => {
+  useReceiptClock();
+  const aborted = stallRequest();
+  const abortController = new AbortController();
+  const timedOut = expect(readReceipt(abortController)).rejects.toThrow(
+    "receipt_timeout",
+  );
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(aborted).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(aborted).toHaveBeenCalledOnce();
+  expect(abortController.signal.aborted).toBe(false);
+  await timedOut;
 });
 
 it("streams the receipt reply before the draft is complete and applies later corrections without re-uploading the image", async () => {

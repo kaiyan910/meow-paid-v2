@@ -1,6 +1,7 @@
 import { idSchema } from "@/schemas/api.schema";
 import { z } from "zod";
 
+export const receiptRunTimeoutMs = 5 * 60 * 1000;
 export const receiptPdfMaxBytes = 4 * 1024 * 1024;
 export const receiptImageMaxBytes = 3 * 1024 * 1024;
 export const receiptImageMaxDimension = 1000;

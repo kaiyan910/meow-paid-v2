@@ -198,7 +198,13 @@ it("isolates the selected source rectangle before rotating and keeps a smaller c
   expect(encodedSizes).toEqual([[750, 600]]);
 });
 
-it("keeps the old draft through a cancelled or failed replacement and retries the local crop", async () => {
+it.each([
+  ["connection lost", "The assistant could not finish. Try again."],
+  [
+    "receipt_timeout",
+    "The assistant took longer than 5 minutes, so the connection was closed. Try again.",
+  ],
+])("keeps the draft and retries after %s", async (reason, alert) => {
   const user = userEvent.setup();
   let fail: ((reason: Error) => void) | undefined;
   const failedRun = new Promise<Awaited<ReturnType<typeof runReceiptTurn>>>(
@@ -238,7 +244,8 @@ it("keeps the old draft through a cancelled or failed replacement and retries th
   await user.click(await screen.findByRole("button", { name: "Read receipt" }));
   expect(await screen.findByText("Reading the replacement")).toBeVisible();
   expect(screen.getByText("Draft for 2026-11-24")).toBeVisible();
-  await act(async () => fail?.(new Error("connection lost")));
+  await act(async () => fail?.(new Error(reason)));
+  expect(screen.getByRole("alert")).toHaveTextContent(alert);
   const retry = await screen.findByRole("button", {
     name: "Retry reading new.png",
   });
@@ -246,6 +253,7 @@ it("keeps the old draft through a cancelled or failed replacement and retries th
   expect(screen.getByText("new.png")).toBeVisible();
   expect(screen.getByText("Draft for 2026-11-24")).toBeVisible();
   await user.click(retry);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(await screen.findByText("Draft for 2026-11-25")).toBeVisible();
   await waitFor(() =>
     expect(screen.queryByText("Draft for 2026-11-24")).toBeNull(),

@@ -123,6 +123,7 @@
     "badImage": "開唔到相片，請試用較細嘅 JPEG、PNG 或 WebP 相片。",
     "notConfigured": "設定 OpenRouter 後先可以使用收據助手。",
     "runFailed": "助手未能完成，請再試一次。",
+    "runTimeout": "收據助手處理咗超過 5 分鐘，系統已中斷連線。請再試一次。",
     "review": "核對交易草稿",
     "selectShop": "揀現有店舖",
     "newShop": "新增店舖",

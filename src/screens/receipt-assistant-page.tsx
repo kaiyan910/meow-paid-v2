@@ -39,6 +39,15 @@ type RecognitionUpload = (
   | { blob: File; image?: undefined }
 ) & { name: string };
 
+/** Only show localized messages for known receipt errors. */
+function receiptError(failure: unknown): ReceiptChatError {
+  if (failure instanceof Error) {
+    if (failure.message === "receipt_timeout") return "runTimeout";
+    if (failure.message === "not_configured") return "notConfigured";
+  }
+  return "runFailed";
+}
+
 /** Runs the standalone receipt conversation for the lifetime of this page. */
 export function ReceiptAssistantPage() {
   const { t, i18n } = useTranslation();
@@ -173,11 +182,7 @@ export function ReceiptAssistantPage() {
         pendingPreview: null,
       });
       if (upload) setRetryUpload(upload);
-      setError(
-        failure instanceof Error && failure.message === "not_configured"
-          ? "notConfigured"
-          : "runFailed",
-      );
+      setError(receiptError(failure));
       return false;
     } finally {
       if (!abortController.signal.aborted) store.setState({ running: false });

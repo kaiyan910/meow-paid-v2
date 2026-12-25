@@ -13,6 +13,7 @@ import { idSchema } from "@/schemas/api.schema";
 import {
   receiptAgentStateSchema,
   receiptPdfMaxBytes,
+  receiptRunTimeoutMs,
 } from "@/schemas/receipt.schema";
 import { type AGUIEvent, EventType, PROTOCOL_VERSION } from "@ag-ui/core";
 import { EventEncoder } from "@ag-ui/encoder";
@@ -20,7 +21,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 const inputSchema = z.object({
   threadId: idSchema,
   runId: idSchema,
@@ -39,10 +40,11 @@ export function POST(request: NextRequest) {
     const encoder = new EventEncoder();
     const utf8 = new TextEncoder();
     const clientAbort = new AbortController();
+    const deadline = AbortSignal.timeout(receiptRunTimeoutMs);
     const signal = AbortSignal.any([
       request.signal,
       clientAbort.signal,
-      AbortSignal.timeout(55_000),
+      deadline,
     ]);
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -101,10 +103,10 @@ export function POST(request: NextRequest) {
           }
           send({ type: EventType.RUN_FINISHED, threadId, runId });
         } catch (error) {
-          const code =
-            error instanceof ApiError && error.status === 503
-              ? "not_configured"
-              : "receipt_run_failed";
+          let code = "receipt_run_failed";
+          if (deadline.aborted) code = "receipt_timeout";
+          else if (error instanceof ApiError && error.status === 503)
+            code = "not_configured";
           send({
             type: EventType.RUN_ERROR,
             code,

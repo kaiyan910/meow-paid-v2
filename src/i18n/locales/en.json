@@ -123,6 +123,7 @@
     "badImage": "Could not open that image. Try a smaller JPEG, PNG, or WebP photo.",
     "notConfigured": "The receipt assistant is unavailable until OpenRouter is configured.",
     "runFailed": "The assistant could not finish. Try again.",
+    "runTimeout": "The assistant took longer than 5 minutes, so the connection was closed. Try again.",
     "review": "Review transaction draft",
     "selectShop": "Select a shop",
     "newShop": "Create a new shop",

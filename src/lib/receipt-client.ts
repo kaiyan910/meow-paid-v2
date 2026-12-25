@@ -3,6 +3,7 @@ import {
   type ReceiptImage,
   receiptAgentResultSchema,
   receiptAgentSnapshotSchema,
+  receiptRunTimeoutMs,
 } from "@/schemas/receipt.schema";
 import type { ReceiptMessage } from "@/store/receipt.store";
 import { HttpAgent } from "@ag-ui/client";
@@ -60,8 +61,12 @@ export async function runReceiptTurn(turn: ReceiptTurn) {
         ]
       : message.text,
   });
+  // Bound the whole request, including upload and any gaps in the event stream.
+  const deadline = AbortSignal.timeout(receiptRunTimeoutMs);
+  const signal = AbortSignal.any([abortController.signal, deadline]);
   const agent = new HttpAgent({
     url: "/api/receipt-agent",
+    fetch: (url, init) => fetch(url, { ...init, signal }),
     headers: { "x-meowpaid": "1" },
     threadId,
     initialMessages: messages,
@@ -101,6 +106,8 @@ export async function runReceiptTurn(turn: ReceiptTurn) {
       },
     )
     .catch(() => null);
+  if (deadline.aborted || code === "receipt_timeout")
+    throw new Error("receipt_timeout");
   if (code === "not_configured") throw new Error(code);
   const parsed = receiptAgentSnapshotSchema.safeParse(snapshot);
   const reply = result?.newMessages.find((entry) => entry.role === "assistant");
